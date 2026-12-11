@@ -18,6 +18,7 @@ import { pressureToAltitude, qnhFromAltitude, VarioFilter } from '../lib/vario.j
 import { AlertManager, airState, withAir, airWait } from '../lib/alerts.js'
 import { Feedback } from '../lib/audio.js'
 import { buildGpx, trkpt, stamp, distanceM } from '../lib/track.js'
+import { createFlightState, LANDED } from '../lib/flightstate.js'
 import { bearingDeg, cardinal, fmtLat, fmtLon, fmtDist, fitToCircle } from '../lib/geo.js'
 import { FlightStats, fmtDuration } from '../lib/stats.js'
 import { split, checksum } from '../lib/transfer.js'
@@ -95,6 +96,13 @@ Page(
     this.sitesErr = ''
 
     this.rec = false
+    // Automatik: scharf gestellt wartet die Uhr auf das Abheben (Vorlauf im Puffer), nach der Landung endet die Aufzeichnung von selbst
+    this.armed = false
+    this.autoRec = false
+    this.fsm = null
+    this.fsmAt = 0
+    this.pre = []
+    this.preAt = 0
     this.stopArmedUntil = 0
     this.recStart = 0
     this.launchAlt = 0
@@ -221,11 +229,19 @@ Page(
       this.windSub = T({ x: 103, y: 388, w: 260, h: 30, text: '', text_size: 24, color: C.sub })
     } else if (v === START) {
       // --- Start/Stop: eigene Ansicht. Nach START springt die Uhr in die Flugansicht; beenden geht nur hier, nach Zurückwischen ---
-      if (!this.rec) {
+      if (!this.rec && this.armed) {
+        // Scharf gestellt: wartet auf das Abheben. „Jetzt starten“ beginnt sofort (mit Vorlauf), „Abbrechen“ entschärft.
+        this.hdr = [T({ x: 113, y: 38, w: 240, h: 32, text: 'AUTOMATIK', text_size: 24, color: C.up }), this.mk(START, widget.FILL_RECT, { x: 215, y: 75, w: 36, h: 3, radius: 1.5, color: C.up })]
+        this.stTime = T({ x: 53, y: 84, w: 360, h: 96, text: 'BEREIT', text_size: 76, color: C.up })
+        this.stInfo = T({ x: 53, y: 186, w: 360, h: 34, text: 'Wartet auf den Start', text_size: 26, color: C.text })
+        this.stStatus = T({ x: 63, y: 220, w: 340, h: 30, text: '', text_size: 24, color: C.sub })
+        this.mk(START, widget.BUTTON, { x: 98, y: 262, w: 270, h: 76, radius: 38, normal_color: C.go, press_color: C.goP, text: 'Jetzt starten', text_size: 32, color: C.text, click_func: () => this.beginRec(Date.now()) })
+        this.mk(START, widget.BUTTON, { x: 138, y: 352, w: 190, h: 50, radius: 25, normal_color: C.btn, press_color: C.btnP, text: 'Abbrechen', text_size: 24, color: C.text, click_func: () => this.disarm() })
+      } else if (!this.rec) {
         try { const g = glyph('glider.png', 16, [92, 44], [76, 36]); this.vw[START].push(g); this.hdr = [g] } catch (e) {}
         // Großer runder Knopf mit farbigem Rand. Farben eines vorhandenen Knopfes lassen sich auf der Uhr nicht zuverlässig umstellen,
         // deshalb liegen graue und grüne Fassung übereinander, und je nach Zustand ist eine sichtbar.
-        const ring = { x: 111, y: 62, w: 244, h: 244, radius: 122 }, btn = { x: 119, y: 70, w: 228, h: 228, radius: 114, text: 'START', text_size: 58, color: C.text, click_func: () => this.onRecButton() }
+        const ring = { x: 111, y: 62, w: 244, h: 244, radius: 122 }, btn = { x: 119, y: 70, w: 228, h: 228, radius: 114, text: this.cfg.auto ? 'AUTO' : 'START', text_size: 58, color: C.text, click_func: () => this.onRecButton() }
         this.stRing = this.mk(START, widget.FILL_RECT, Object.assign({ color: C.waitRing }, ring))
         this.stRingG = this.mk(START, widget.FILL_RECT, Object.assign({ color: C.goRing }, ring))
         this.stBtn = this.mk(START, widget.BUTTON, Object.assign({ normal_color: C.wait, press_color: C.waitP }, btn))
@@ -254,6 +270,7 @@ Page(
         try { this.stBtnA.setProperty(prop.VISIBLE, false) } catch (e) {}
         T({ x: 83, y: 372, w: 300, h: 30, text: 'Wischen: zum Flug', text_size: 24, color: C.dim })
         this.stArmedShown = false
+        this.stAutoShown = ''
       }
     } else if (v === 1) {
       // --- Position ---
@@ -451,6 +468,7 @@ Page(
     if (now < this.calMsgUntil) s = this.calMsg
     if (this.saveErr) s = this.saveErr
     this.stStatus.setProperty(prop.MORE, { text: s.substring(0, 30) })
+    if (!this.rec && this.armed) return
     if (!this.rec) {
       // Grün erst, wenn alles sicher ist (GPS stabil, Höhensensor läuft, Höhe kalibriert); sonst grau und START gesperrt
       const st = this.startState(now)
@@ -461,7 +479,7 @@ Page(
           try { w.setProperty(prop.VISIBLE, on) } catch (e) {}
         }
       }
-      const msg = now < this.blockMsgUntil && !ready ? this.blockMsg : st.why
+      const msg = now < this.blockMsgUntil && !ready ? this.blockMsg : ready && this.cfg.auto ? 'Bereit · tippen: scharf' : st.why
       if (this.stInfo) this.stInfo.setProperty(prop.MORE, { text: msg, color: ready ? C.up : now < this.blockMsgUntil ? C.warn : C.sub })
       return
     }
@@ -472,12 +490,19 @@ Page(
       try { this.stBtn.setProperty(prop.VISIBLE, !armed) } catch (e) {}
       try { this.stBtnA.setProperty(prop.VISIBLE, armed) } catch (e) {}
       this.stInfo.setProperty(prop.MORE, { text: armed ? 'Jetzt noch einmal tippen' : 'Aufzeichnung läuft', color: armed ? C.warn : C.sub })
+      this.stAutoShown = ''
+    }
+    // Automatik: Nachlauf nach der Landung anzeigen
+    if (!armed && this.autoRec && this.fsm && this.stInfo) {
+      const tail = this.fsm.state === LANDED
+      const txt = tail ? 'Gelandet · Ende ' + mmss(Math.max(0, this.fsm.touchdownMs + this.tailS() * 1000 - now)) : 'Automatik aktiv'
+      if (txt !== this.stAutoShown) { this.stAutoShown = txt; this.stInfo.setProperty(prop.MORE, { text: txt, color: tail ? C.sky : C.sub }) }
     }
   },
 
   /** Beim Wechsel auf „bereit“ (Knopf wird grün) einmal Ton und kurze Vibration, auf jeder Seite; zeigt zugleich, dass der Ton funktioniert. */
   readyTick(now) {
-    if (this.rec) { this.readyPrev = true; return } // mitten im Flug kein Bereit-Ton; nach dem Beenden wartet der nächste Wechsel
+    if (this.rec || this.armed) { this.readyPrev = true; return } // mitten im Flug kein Bereit-Ton; nach dem Beenden wartet der nächste Wechsel
     const ready = this.startState(now).ready
     if (ready && !this.readyPrev && now - this.readySoundAt > 20000) {
       this.readySoundAt = now
@@ -514,7 +539,7 @@ Page(
   // Einmal je App-Start, nur im Stand am Boden und nie während der Aufzeichnung: Das Handy liefert die Höhe des Startplatzes
   // (höchstens 200 m entfernt, mit Höhenangabe) oder sonst die Geländehöhe aus dem Höhenmodell; daraus wird das QNH neu gesetzt.
   calReady(now) {
-    return !this.rec && this.baroOk && !!this.pos && now - this.gpsLastOk < 6000 && this.gpsSince > 0 && now - this.gpsSince > 8000 && this.gs < 6
+    return !this.rec && !this.armed && this.baroOk && !!this.pos && now - this.gpsLastOk < 6000 && this.gpsSince > 0 && now - this.gpsSince > 8000 && this.gs < 6
   },
 
   async autoCalTick(now) {
@@ -790,7 +815,7 @@ Page(
   },
 
   openSettings() {
-    if (this.rec) {
+    if (this.rec || this.armed) {
       this.fb.error = ''
       this.saveErr = 'Erst STOP drücken'
       return
@@ -861,6 +886,18 @@ Page(
       this.fix = { lat, lon, t: now }
     }
 
+    // Automatik: Erkennung im Sekundentakt füttern; scharf gestellt den Vorlauf im Puffer halten
+    if (this.fsm && this.baroOk && now - this.fsmAt >= 1000) {
+      this.fsmAt = now
+      this.onAuto(this.fsm.feed(now, lat, lon, this.vf.h), now)
+    }
+    if (this.armed && !this.rec && this.baroOk && now - this.preAt >= REC_INTERVAL_MS) {
+      this.preAt = now
+      this.pre.push({ t: now, h: this.vf.h, line: trkpt({ lat, lon, ele: this.vf.h, t: now }) })
+      const from = now - Math.max(1, Math.min(5, +this.cfg.lead || 2)) * 60000
+      while (this.pre.length && this.pre[0].t < from) this.pre.shift()
+    }
+
     // Aufzeichnen
     if (this.rec && this.baroOk && now - this.lastRecAt >= REC_INTERVAL_MS) {
       this.lastRecAt = now
@@ -893,38 +930,94 @@ Page(
         }
         this.blockTaps = []
       }
-      this.rec = true
-      this.recStart = now
-      this.air = null
-      this.airNext = 0 // Luftraumprüfung sofort beginnen
-      this.launchAlt = this.baroOk ? this.vf.h : 0
-      this.stats.begin(now, this.vf.h)
-      this.home = this.pos ? { lat: this.pos.lat, lon: this.pos.lon } : null
-      this.points = []
-      this.part = 1
-      this.total = 0
-      this.base = 'flug_' + stamp(now)
-      this.lastFlush = now
-      this.saveErr = ''
-      this.fb.error = ''
-      this.stopArmedUntil = 0
-      this.keepAwake() // Anzeige nach Einstellung für den Flug
-      this.go(1) // direkt in die Flugansicht
+      if (this.cfg.auto) this.arm(now); else this.beginRec(now)
       return
     }
     if (now < this.stopArmedUntil && now >= this.stopArmedUntil - 4000) {
-      this.flush()
-      this.rec = false
-      this.saveErr = 'Gespeichert: ' + this.total + ' Punkte'
-      addOutbox({ base: this.base, parts: this.part })
-      setTimeout(() => this.sendOutbox(), 1500)
-      this.stopArmedUntil = 0
-      this.keepAwake()
-      this.rebuildStart()
+      this.endRec()
       return
     }
     if (now < this.stopArmedUntil) return // zweiter Tipper kam zu schnell (unter 1 s): als Versehen werten
     this.stopArmedUntil = now + 5000 // erst beim zweiten Tippen stoppen, frühestens nach 1 s
+  },
+
+  tailS() { return Math.max(1, Math.min(5, +this.cfg.tail || 2)) * 60 },
+
+  /** Automatik scharf stellen: ab jetzt wird das Abheben erkannt, der Vorlauf läuft im Puffer mit. */
+  arm(now) {
+    this.armed = true
+    this.autoRec = false
+    this.fsm = createFlightState({ post: this.tailS(), band: 6 })
+    this.fsmAt = 0
+    this.pre = []
+    this.preAt = 0
+    this.saveErr = ''
+    this.keepAwake()
+    this.rebuildStart()
+  },
+
+  disarm() {
+    this.armed = false
+    this.fsm = null
+    this.pre = []
+    this.rebuildStart()
+  },
+
+  /** Ereignisse der Erkennung: Abheben startet die Aufzeichnung (scharf gestellt), das Ende des Nachlaufs beendet sie. */
+  onAuto(ev, now) {
+    if (ev === 'takeoff' && this.armed && !this.rec) {
+      this.fb.play('raw/ready.mp3')
+      this.fb.buzz(false)
+      this.beginRec(now)
+    } else if (ev === 'done' && this.rec && this.autoRec) {
+      this.endRec()
+      this.go(0) // zurück zur Start-Seite: dort steht „Gespeichert“
+    }
+  },
+
+  /** Aufzeichnung beginnen; war die Automatik scharf, kommt der Vorlauf aus dem Puffer an den Anfang. */
+  beginRec(now) {
+    const pre = this.armed ? this.pre : []
+    this.autoRec = this.armed
+    this.armed = false
+    this.pre = []
+    this.stAutoShown = ''
+    this.rec = true
+    this.recStart = now
+    this.air = null
+    this.airNext = 0 // Luftraumprüfung sofort beginnen
+    // Starthöhe: am Boden kurz vor dem Abheben (rund 12 s zurück), nicht schon in der Luft
+    let ground = this.vf.h
+    for (let i = pre.length - 1; i >= 0; i--) { ground = pre[i].h; if (now - pre[i].t >= 12000) break }
+    this.launchAlt = this.baroOk ? ground : 0
+    this.stats.begin(now, ground)
+    this.home = this.pos ? { lat: this.pos.lat, lon: this.pos.lon } : null
+    this.points = pre.map((p) => p.line)
+    this.part = 1
+    this.total = pre.length
+    this.base = 'flug_' + stamp(pre.length ? pre[0].t : now)
+    this.lastFlush = now
+    this.saveErr = ''
+    this.fb.error = ''
+    this.stopArmedUntil = 0
+    this.keepAwake() // Anzeige nach Einstellung für den Flug
+    if (this.view === START) this.rebuildStart()
+    this.go(1) // direkt in die Flugansicht
+  },
+
+  /** Aufzeichnung beenden, speichern und ans Handy schicken (von Hand bestätigt oder durch die Automatik). */
+  endRec() {
+    this.flush()
+    this.rec = false
+    this.autoRec = false
+    this.armed = false
+    this.fsm = null
+    this.saveErr = 'Gespeichert: ' + this.total + ' Punkte'
+    addOutbox({ base: this.base, parts: this.part })
+    setTimeout(() => this.sendOutbox(), 1500)
+    this.stopArmedUntil = 0
+    this.keepAwake()
+    this.rebuildStart()
   },
 
   flush() {

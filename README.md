@@ -1,4 +1,13 @@
-# Gleitschirm Vario für Amazfit-Uhren mit Zepp OS, Version 1.14.0
+# Gleitschirm Vario für Amazfit-Uhren mit Zepp OS, Version 1.15.0
+
+Änderungen 1.15.0:
+- **Automatik für Start und Landung (Einstellung „Automatik Start/Landung“, Standard: aus):** Mit Automatik heißt der große Knopf „AUTO“. Ein Tipp stellt die Uhr **scharf** (Seite „AUTOMATIK · BEREIT“); sie erkennt dann das Abheben selbst, beginnt die Aufzeichnung (Ton und Vibration) und springt in die Flugansicht. Nach der Landung endet die Aufzeichnung von selbst, wird gespeichert und ans Handy geschickt.
+- **Vorlauf und Nachlauf (je 1–5 Minuten, Standard 2):** Die Zeit vor dem Abheben läuft scharf gestellt in einem Puffer mit und steht am Anfang der Aufzeichnung; nach dem Aufsetzen läuft die Aufzeichnung den Nachlauf lang weiter. So sind Start und Landung in der Auswertung zu sehen. Geht es im Nachlauf doch weiter (Toplandung, kurzer Stopp), bleibt es eine Aufzeichnung.
+- **Erkennung (`lib/flightstate.js`, dieselbe wie im Flugbuch am Handy):** Abheben = mindestens 6 s schneller als 3,3 m/s über Grund und gut 30 m weit gekommen, oder (Starkwind) 15 m Höhenänderung in 10 s. Landung = 30 s lang kein Tempo, höchstens 25 m Weg je 10 s und die Höhe bleibt in einem Band von 6 m. Die Starthöhe („Höhe zum Start“) stammt vom Boden kurz vor dem Abheben.
+- Scharf gestellt: „Jetzt starten“ beginnt sofort (mit Vorlauf), „Abbrechen“ entschärft. Im Flug bleibt „Beenden“ wie bisher; auf der Start-Seite steht „Automatik aktiv“ bzw. „Gelandet · Ende mm:ss“.
+- Grenzen: Die App muss geöffnet bleiben (im Hintergrund kein GPS). Erst am Startplatz scharf stellen – Fahren in Auto oder Bahn sieht für das GPS wie Fliegen aus. Wer bei starkem Wind minutenlang auf der Stelle steht (höchstens 25 m Weg, Höhe im 6-m-Band), sollte den Nachlauf auf 5 Minuten stellen oder von Hand beenden.
+- Tests: `tests/flightstate.mjs` mit künstlichen Flügen aus `tests/flightsim.mjs` (Abgleiter, Thermik mit Nullschieber, Starkwindstart, im Wind geparkt, Toplandung, Aufstieg zu Fuß, GPS-Sprünge, Takt 1–3 s); die Vorschau prüft den Ablauf scharf → Abheben → Ende.
+- Nicht auf einer Uhr und nicht im Flug getestet: die gesamte Automatik.
 
 Änderungen 1.14.0:
 - **Neues Design „Aufwind“:** schwarzer Grund (auf AMOLED am besten lesbar und sparsam), Himmelblau für Überschriften, Bernstein als Akzent, Grün für Steigen – abgestimmt auf das Flugbuch. Farben in `lib/theme.js`.

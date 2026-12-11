@@ -28,6 +28,22 @@ p.build()
 p.uiTick(); snap('01-start-wartet')
 const fly = (h, v) => { p.baroOk = true; p.vf.h = h; p.vf.v = v; p.vShown = v; p.warmupUntil = 0; p.gpsLastOk = Date.now(); p.gpsSince = Date.now() - 30000; p.geoAt = Date.now(); p.pos = { lat: 47.5712, lon: 10.3145 }; p.calOk = true; p.calDone = true; p.readyPrev = true }
 fly(1042, 0); p.gs = 0; p.uiTick(); snap('02-start-bereit')
+// Automatik: Knopf „AUTO“, scharf gestellt, Abheben startet mit Vorlauf, Ende des Nachlaufs beendet und speichert
+{
+  const ok = (c, m) => { if (!c) { console.error('FEHLER Automatik: ' + m); process.exit(1) } }
+  p.cfg.auto = 1; p.cfg.lead = 2; p.cfg.tail = 2
+  p.rebuildStart(); p.uiTick(); snap('02b-start-automatik')
+  p.onRecButton(); ok(p.armed && !p.rec && p.fsm, 'Tippen stellt scharf'); p.uiTick(); snap('02c-scharf')
+  const t = Date.now()
+  for (let i = 100; i > 0; i--) p.pre.push({ t: t - i * 2000, h: 1042 + (i < 4 ? (4 - i) * 6 : 0), line: '<trkpt/>' })
+  p.onAuto('takeoff', t)
+  ok(p.rec && p.autoRec && !p.armed && p.total === 100 && p.points.length === 100 && Math.abs(p.launchAlt - 1042) < 1, 'Abheben: Aufzeichnung läuft mit Vorlauf, Starthöhe vom Boden (' + p.total + ' Punkte, ' + p.launchAlt + ' m)')
+  p.go(0); p.uiTick(); snap('02d-automatik-im-flug')
+  p.onAuto('done', t + 600000)
+  ok(!p.rec && !p.autoRec && !p.fsm && /Gespeichert: 100/.test(p.saveErr), 'Ende des Nachlaufs: gespeichert (' + p.saveErr + ')')
+  p.onRecButton(); ok(p.armed, 'wieder scharf'); p.disarm(); ok(!p.armed && !p.fsm, 'Abbrechen entschärft')
+  p.cfg.auto = 0; p.saveErr = ''; p.rebuildStart()
+}
 // Aufzeichnung
 p.rec = true; p.recStart = Date.now() - 754000; p.launchAlt = 1042; p.home = { lat: 47.5650, lon: 10.3010 }; p.total = 377; p.heading = 214; p.gs = 38
 p.stats.begin(Date.now() - 754000, 1042)
