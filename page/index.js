@@ -1,5 +1,6 @@
 import { widget, align, prop, deleteWidget } from '@zos/ui'
-import { cw, px } from '../lib/ui.js'
+import { cw, px, py, background, header, glyph, topBand, SCREEN } from '../lib/ui.js'
+import { C } from '../lib/theme.js'
 import { replace } from '@zos/router'
 import { Barometer, Geolocation } from '@zos/sensor'
 import {
@@ -31,16 +32,10 @@ const START = 6
 const ORDER = [START, 0, 1, 2, 3, 5]
 import { loadOutbox, addOutbox, removeOutbox, partPaths, collectPoints } from '../lib/outbox.js'
 
-const COL = {
-  white: 0xffffff,
-  grey: 0x9aa0a6,
-  green: 0x34d058,
-  red: 0xff5a5a,
-  yellow: 0xffd33d,
-  black: 0x000000,
-  warnBg: 0x7a5c00,
-  alarmBg: 0xb00020,
-}
+const COL = { white: C.text, grey: C.sub, green: C.up, red: C.down, yellow: C.warn, black: C.bg, warnBg: C.warnBg, alarmBg: C.alarmBg }
+// Vario-Anzeige am Rand: je Seite 7 Punkte nach oben (Steigen) und 7 nach unten (Sinken), ein Punkt je 0,5 m/s
+const RING_N = 7
+const RING_STEP = 0.5
 const POINTS_PER_PART = 500 // pro Teildatei
 const REC_INTERVAL_MS = 2000
 
@@ -171,116 +166,150 @@ Page(
   },
 
   buildUi() {
-    this.bg = cw(widget.FILL_RECT, { x: 0, y: 0, w: 466, h: 466, color: COL.black })
+    this.bg = background(C.bg)
     this.dots = []
-    for (let i = 0; i < 6; i++) {
-      this.dots.push(cw(widget.FILL_RECT, { x: 171 + i * 22, y: 446, w: 14, h: 6, radius: 3, color: i === 0 ? COL.white : 0x444444 }))
+    for (let i = 0; i < ORDER.length; i++) {
+      this.dots.push(cw(widget.FILL_RECT, Object.assign({ y: 444, h: 8, radius: 4 }, this.dotGeo(i, 0))))
     }
     this.warnTxt = null
     this.buildView(START)
   },
 
+  /** Seitenanzeige unten: die aktive Seite als längere, blaue Pille */
+  dotGeo(i, act) {
+    const n = ORDER.length, wA = 24, wI = 8, gap = 8
+    let x = 233 - (wA + (n - 1) * (wI + gap)) / 2
+    for (let k = 0; k < i; k++) x += (k === act ? wA : wI) + gap
+    return { x: Math.round(x), w: i === act ? wA : wI, color: i === act ? C.sky : C.dim }
+  },
+
   buildView(v) {
-    const T = (o) => this.mk(v, widget.TEXT, Object.assign({ color: COL.white, align_h: align.CENTER_H, align_v: align.CENTER_V }, o))
+    const T = (o) => this.mk(v, widget.TEXT, Object.assign({ color: C.text, align_h: align.CENTER_H, align_v: align.CENTER_V }, o))
+    const H = (text) => { this.hdr = header((type, o) => this.mk(v, type, o), text) }
+    this.hdr = [] // Kopf der Seite: weicht dem Warnband, solange eine Warnung ansteht
+    this.hdrShown = true
 
     if (v === 0) {
       // --- Flug: Höhe, Steigen/Sinken, Geschwindigkeit, Wind. Keine Knöpfe: nichts, was man im Flug versehentlich drückt ---
-      this.status = T({ x: 63, y: 28, w: 340, h: 40, text: 'Starte ...', text_size: 28, color: COL.grey })
-      this.altTxt = T({ x: 33, y: 66, w: 400, h: 118, text: '--', text_size: 104 })
-      this.altUnit = T({ x: 53, y: 184, w: 360, h: 30, text: 'm MSL', text_size: 24, color: COL.grey })
-      this.varTxt = T({ x: 33, y: 214, w: 400, h: 100, text: '0.0', text_size: 88 })
-      this.varUnit = T({ x: 43, y: 312, w: 380, h: 30, text: 'm/s', text_size: 24, color: COL.grey })
-      // Steigen/Sinken als Balken: wächst von der Mittellinie nach oben (grün) oder unten (rot), volle Länge bei 4 m/s
-      this.varBarL = this.mk(0, widget.FILL_RECT, { x: 52, y: 262, w: 16, h: 4, radius: 2, color: 0x444444 })
-      this.varBarR = this.mk(0, widget.FILL_RECT, { x: 398, y: 262, w: 16, h: 4, radius: 2, color: 0x444444 })
-      this.windTxt = T({ x: 63, y: 348, w: 340, h: 46, text: 'Wind --', text_size: 38 })
-      this.windSub = T({ x: 93, y: 394, w: 280, h: 28, text: '', text_size: 20, color: COL.grey })
+      // Vario-Anzeige am Rand: dunkle Punkte als Skala, darüber die leuchtenden (grün nach oben, blau nach unten), ein- und ausgeblendet
+      this.ring = { up: [], dn: [] }
+      this.ringN = 0
+      const R = 214, D = 13
+      for (let k = 1; k <= RING_N; k++) {
+        const a = (k * 6.5 * Math.PI) / 180, dx = Math.cos(a) * R, dy = Math.sin(a) * R
+        for (const dir of [-1, 1]) { // -1 = oben (Steigen), 1 = unten (Sinken)
+          const pair = []
+          for (const side of [-1, 1]) {
+            const g = { x: Math.round(233 + side * dx - D / 2), y: Math.round(233 + dir * dy - D / 2), w: D, h: D, radius: D / 2 }
+            this.mk(0, widget.FILL_RECT, Object.assign({ color: C.track }, g))
+            const lit = this.mk(0, widget.FILL_RECT, Object.assign({ color: dir < 0 ? C.up : C.sky }, g))
+            try { lit.setProperty(prop.VISIBLE, false) } catch (e) {}
+            pair.push(lit)
+          }
+          ;(dir < 0 ? this.ring.up : this.ring.dn).push(pair)
+        }
+      }
+      // Nullmarke links und rechts
+      this.mk(0, widget.FILL_RECT, { x: 9, y: 231, w: 18, h: 4, radius: 2, color: C.amber })
+      this.mk(0, widget.FILL_RECT, { x: 439, y: 231, w: 18, h: 4, radius: 2, color: C.amber })
+      this.status = T({ x: 88, y: 32, w: 290, h: 36, text: '', text_size: 26, color: C.sub })
+      this.altTxt = T({ x: 63, y: 62, w: 340, h: 120, text: '--', text_size: 108 })
+      this.altUnit = T({ x: 73, y: 180, w: 320, h: 32, text: 'm MSL', text_size: 24, color: C.sub })
+      this.varTxt = T({ x: 73, y: 212, w: 320, h: 100, text: '0.0', text_size: 90 })
+      this.varUnit = T({ x: 73, y: 310, w: 320, h: 32, text: 'm/s', text_size: 24, color: C.sub })
+      this.windTxt = T({ x: 83, y: 346, w: 300, h: 42, text: 'Wind --', text_size: 32 })
+      this.windSub = T({ x: 103, y: 388, w: 260, h: 30, text: '', text_size: 24, color: C.sub })
     } else if (v === START) {
       // --- Start/Stop: eigene Ansicht. Nach START springt die Uhr in die Flugansicht; beenden geht nur hier, nach Zurückwischen ---
-      this.stStatus = T({ x: 63, y: 34, w: 340, h: 40, text: '', text_size: 26, color: COL.grey })
       if (!this.rec) {
-        this.stBtn = this.mk(START, widget.BUTTON, {
-          x: 73, y: 96, w: 320, h: 210, radius: 105,
-          normal_color: 0x3a3a3a, press_color: 0x555555, // grau, bis das GPS stabil ist (drawStart färbt um)
-          text: 'START', text_size: 72, color: COL.white,
-          click_func: () => this.onRecButton(),
-        })
-        // Grüner Knopf an gleicher Stelle: Die Farbe eines vorhandenen Knopfes lässt sich nicht zuverlässig umstellen, daher zwei Knöpfe, von denen einer sichtbar ist
-        this.stBtnG = this.mk(START, widget.BUTTON, {
-          x: 73, y: 96, w: 320, h: 210, radius: 105,
-          normal_color: 0x1b6e2e, press_color: 0x2a9d45,
-          text: 'START', text_size: 72, color: COL.white,
-          click_func: () => this.onRecButton(),
-        })
+        try { const g = glyph('glider.png', 16, [92, 44], [76, 36]); this.vw[START].push(g); this.hdr = [g] } catch (e) {}
+        // Großer runder Knopf mit farbigem Rand. Farben eines vorhandenen Knopfes lassen sich auf der Uhr nicht zuverlässig umstellen,
+        // deshalb liegen graue und grüne Fassung übereinander, und je nach Zustand ist eine sichtbar.
+        const ring = { x: 111, y: 62, w: 244, h: 244, radius: 122 }, btn = { x: 119, y: 70, w: 228, h: 228, radius: 114, text: 'START', text_size: 58, color: C.text, click_func: () => this.onRecButton() }
+        this.stRing = this.mk(START, widget.FILL_RECT, Object.assign({ color: C.waitRing }, ring))
+        this.stRingG = this.mk(START, widget.FILL_RECT, Object.assign({ color: C.goRing }, ring))
+        this.stBtn = this.mk(START, widget.BUTTON, Object.assign({ normal_color: C.wait, press_color: C.waitP }, btn))
+        this.stBtnG = this.mk(START, widget.BUTTON, Object.assign({ normal_color: C.go, press_color: C.goP }, btn))
+        try { this.stRingG.setProperty(prop.VISIBLE, false) } catch (e) {}
         try { this.stBtnG.setProperty(prop.VISIBLE, false) } catch (e) {}
-        this.stInfo = T({ x: 63, y: 312, w: 340, h: 34, text: 'Warte auf GPS ...', text_size: 24, color: COL.grey })
+        this.stInfo = T({ x: 53, y: 308, w: 360, h: 34, text: 'Warte auf GPS ...', text_size: 26, color: C.sub })
+        this.stStatus = T({ x: 63, y: 342, w: 340, h: 30, text: '', text_size: 24, color: C.sub })
         this.stReadyShown = null
         this.mk(START, widget.BUTTON, {
-          x: 143, y: 362, w: 180, h: 56, radius: 28,
-          normal_color: 0x222222, press_color: 0x444444,
-          text: 'Einstellungen', text_size: 22, color: COL.grey,
+          x: 138, y: 378, w: 190, h: 50, radius: 25,
+          normal_color: C.btn, press_color: C.btnP,
+          text: 'Einstellungen', text_size: 24, color: C.text,
           click_func: () => this.openSettings(),
         })
       } else {
-        this.stTime = T({ x: 33, y: 84, w: 400, h: 110, text: '00:00', text_size: 96 })
-        this.stInfo = T({ x: 53, y: 196, w: 360, h: 60, text: 'Aufzeichnung läuft', text_size: 24, color: COL.grey })
-        // Beenden braucht zwei Tipper mit Pause: erst „Beenden“, dann frühestens nach 1 s und spätestens nach 5 s „Wirklich beenden“
-        this.stBtn = this.mk(START, widget.BUTTON, {
-          x: 113, y: 284, w: 240, h: 84, radius: 42,
-          normal_color: 0x3a1010, press_color: 0x8a1c1c,
-          text: 'Beenden', text_size: 32, color: COL.white,
-          click_func: () => this.onRecButton(),
-        })
+        this.hdr = [T({ x: 113, y: 38, w: 240, h: 32, text: 'AUFZEICHNUNG', text_size: 24, color: C.down }), this.mk(START, widget.FILL_RECT, { x: 215, y: 75, w: 36, h: 3, radius: 1.5, color: C.down })]
+        this.stTime = T({ x: 53, y: 80, w: 360, h: 110, text: '00:00', text_size: 98 })
+        this.stInfo = T({ x: 53, y: 192, w: 360, h: 34, text: 'Aufzeichnung läuft', text_size: 26, color: C.sub })
+        this.stStatus = T({ x: 63, y: 226, w: 340, h: 30, text: '', text_size: 24, color: C.sub })
+        // Beenden braucht zwei Tipper mit Pause: erst „Beenden“, dann frühestens nach 1 s und spätestens nach 5 s „Wirklich beenden“.
+        // Auch hier zwei Knöpfe übereinander statt Umfärben.
+        const b = { x: 98, y: 272, w: 270, h: 90, radius: 45, color: C.text, click_func: () => this.onRecButton() }
+        this.stBtn = this.mk(START, widget.BUTTON, Object.assign({ normal_color: C.stop, press_color: C.stopP, text: 'Beenden', text_size: 34 }, b))
+        this.stBtnA = this.mk(START, widget.BUTTON, Object.assign({ normal_color: C.stopHot, press_color: C.stopHotP, text: 'Wirklich beenden', text_size: 28 }, b))
+        try { this.stBtnA.setProperty(prop.VISIBLE, false) } catch (e) {}
+        T({ x: 83, y: 372, w: 300, h: 30, text: 'Wischen: zum Flug', text_size: 24, color: C.dim })
         this.stArmedShown = false
       }
     } else if (v === 1) {
       // --- Position ---
-      T({ x: 83, y: 64, w: 300, h: 30, text: 'POSITION', text_size: 22, color: COL.grey })
-      this.latTxt = T({ x: 53, y: 98, w: 360, h: 44, text: '--', text_size: 38 })
-      this.lonTxt = T({ x: 53, y: 144, w: 360, h: 44, text: '--', text_size: 38 })
-      this.hdgTxt = T({ x: 53, y: 200, w: 360, h: 84, text: '--', text_size: 64 })
-      T({ x: 83, y: 282, w: 300, h: 26, text: 'KURS', text_size: 20, color: COL.grey })
-      this.homeTxt = T({ x: 43, y: 316, w: 380, h: 44, text: 'Start --', text_size: 32 })
-      this.relTxt = T({ x: 43, y: 362, w: 380, h: 44, text: '', text_size: 32, color: COL.grey })
+      H('POSITION')
+      this.latTxt = T({ x: 63, y: 82, w: 340, h: 42, text: '--', text_size: 34 })
+      this.lonTxt = T({ x: 53, y: 124, w: 360, h: 42, text: '--', text_size: 34 })
+      T({ x: 133, y: 176, w: 200, h: 30, text: 'Kurs', text_size: 24, color: C.sub })
+      this.hdgTxt = T({ x: 53, y: 204, w: 360, h: 72, text: '--', text_size: 60 })
+      this.homeTxt = T({ x: 33, y: 286, w: 400, h: 40, text: 'Start --', text_size: 30, color: C.amber })
+      this.relTxt = T({ x: 43, y: 328, w: 380, h: 36, text: '', text_size: 26, color: C.sub })
     } else if (v === 2) {
       // --- Track ---
       this.mapCv = this.mk(2, widget.CANVAS, { x: 0, y: 0, w: 466, h: 466 })
-      this.mapTxt = T({ x: 103, y: 398, w: 260, h: 34, text: 'Spur', text_size: 24, color: COL.grey })
+      H('ZUM START')
+      this.mapTxt = T({ x: 103, y: 398, w: 260, h: 34, text: 'Spur', text_size: 24, color: C.sub })
     } else if (v === 5) {
       // --- Startplätze in der Nähe mit Wind (über das Handy) ---
-      this.siteHead = T({ x: 63, y: 40, w: 340, h: 40, text: 'Startplätze', text_size: 26, color: COL.grey })
+      this.siteHead = T({ x: 73, y: 30, w: 320, h: 34, text: 'Startplätze', text_size: 24, color: C.sky })
+      this.hdr = [this.siteHead, this.mk(5, widget.FILL_RECT, { x: 215, y: 66, w: 36, h: 3, radius: 1.5, color: C.amber })]
       this.siteRows = []
       for (let i = 0; i < 4; i++) {
         this.siteRows.push([
-          T({ x: 43, y: 84 + i * 74, w: 380, h: 40, text: '', text_size: 30 }),
-          T({ x: 43, y: 122 + i * 74, w: 380, h: 32, text: '', text_size: 22, color: COL.grey }),
+          T({ x: 63, y: 72 + i * 74, w: 340, h: 40, text: '', text_size: 30 }),
+          T({ x: SCREEN.square ? 3 : 33, y: 110 + i * 74, w: SCREEN.square ? 460 : 400, h: 32, text: '', text_size: 23, color: C.sub }), // eckige Uhren: volle Breite
         ])
       }
       this.mk(5, widget.BUTTON, {
-        x: 153, y: 384, w: 160, h: 50, radius: 25,
-        normal_color: 0x222222, press_color: 0x444444,
-        text: 'Laden', text_size: 28, color: COL.white,
+        x: 148, y: 378, w: 170, h: 50, radius: 25,
+        normal_color: C.btn, press_color: C.btnP,
+        text: 'Neu laden', text_size: 26, color: C.text,
         click_func: () => this.loadSites(),
       })
       if (!this.sites || Date.now() - this.sitesAt > 900000) this.loadSites()
     } else if (v === 4) {
       // --- vorgeladene Karte ---
       this.mapCv2 = this.mk(4, widget.CANVAS, { x: 0, y: 0, w: 466, h: 466 })
-      this.mapInfo = T({ x: 93, y: 74, w: 280, h: 28, text: 'Karte', text_size: 22, color: COL.grey })
-      this.mapScale = T({ x: 153, y: 404, w: 160, h: 28, text: '', text_size: 20, color: COL.grey })
-      this.mk(4, widget.BUTTON, { x: 22, y: 205, w: 56, h: 56, radius: 28, text: '+', text_size: 34, normal_color: 0x2a2a2a, press_color: 0x555555, color: COL.white, click_func: () => this.mapZoom(-1) })
-      this.mk(4, widget.BUTTON, { x: 388, y: 205, w: 56, h: 56, radius: 28, text: '-', text_size: 34, normal_color: 0x2a2a2a, press_color: 0x555555, color: COL.white, click_func: () => this.mapZoom(1) })
-      this.mapLoadBtn = this.mk(4, widget.BUTTON, { x: 123, y: 300, w: 220, h: 50, radius: 25, text: 'Karte laden', text_size: 26, normal_color: 0x1b4f8a, press_color: 0x2a73c9, color: COL.white, click_func: () => this.syncMapsNow() })
+      this.mapInfo = T({ x: 93, y: 74, w: 280, h: 30, text: 'Karte', text_size: 24, color: C.sub })
+      this.mapScale = T({ x: 153, y: 404, w: 160, h: 30, text: '', text_size: 24, color: C.sub })
+      this.mk(4, widget.BUTTON, { x: 22, y: 205, w: 56, h: 56, radius: 28, text: '+', text_size: 34, normal_color: C.btn, press_color: C.btnP, color: C.text, click_func: () => this.mapZoom(-1) })
+      this.mk(4, widget.BUTTON, { x: 388, y: 205, w: 56, h: 56, radius: 28, text: '-', text_size: 34, normal_color: C.btn, press_color: C.btnP, color: C.text, click_func: () => this.mapZoom(1) })
+      this.mapLoadBtn = this.mk(4, widget.BUTTON, { x: 123, y: 300, w: 220, h: 50, radius: 25, text: 'Karte laden', text_size: 26, normal_color: C.blue, press_color: C.blueP, color: C.text, click_func: () => this.syncMapsNow() })
       this.mapLoadBtn.setProperty(prop.MORE, { x: px(-1000) })
       this.mapDraw = 0
     } else {
       // --- Statistik ---
-      this.durTxt = T({ x: 53, y: 56, w: 360, h: 84, text: '00:00', text_size: 72 })
-      this.maxTxt = T({ x: 43, y: 142, w: 380, h: 38, text: 'Max --', text_size: 30 })
-      this.gainTxt = T({ x: 43, y: 180, w: 380, h: 38, text: 'Gewinn --', text_size: 30 })
-      this.clTxt = T({ x: 43, y: 218, w: 380, h: 38, text: 'Steigen --', text_size: 30, color: COL.green })
-      this.skTxt = T({ x: 43, y: 256, w: 380, h: 38, text: 'Sinken --', text_size: 30, color: COL.red })
-      this.baroCv = this.mk(3, widget.CANVAS, { x: 68, y: 300, w: 330, h: 96 })
+      H('STATISTIK')
+      this.durTxt = T({ x: 73, y: 76, w: 320, h: 72, text: '00:00', text_size: 62 })
+      const row = (i, label, color) => {
+        T({ x: 43, y: 150 + i * 36, w: 180, h: 36, text: label, text_size: 26, color: C.sub, align_h: align.RIGHT })
+        return T({ x: 241, y: 150 + i * 36, w: 190, h: 36, text: '--', text_size: 28, color: color || C.text, align_h: align.LEFT })
+      }
+      this.maxTxt = row(0, 'Max. Höhe')
+      this.gainTxt = row(1, 'Gewinn')
+      this.clTxt = row(2, 'Steigen', C.up)
+      this.skTxt = row(3, 'Sinken', C.down)
+      this.baroCv = this.mk(3, widget.CANVAS, { x: 83, y: 304, w: 300, h: 92 })
     }
   },
 
@@ -293,20 +322,26 @@ Page(
     this.view = v
     this.ord = i
     this.buildView(v)
-    this.dots.forEach((d, k) => d.setProperty(prop.MORE, { color: k === i ? COL.white : 0x444444 }))
+    this.dots.forEach((d, k) => {
+      const g = this.dotGeo(k, i)
+      try { d.setProperty(prop.MORE, { x: px(g.x), y: py(444), w: px(g.w), h: px(8), radius: px(4), color: g.color }) } catch (e) {}
+    })
     this.lastMapAt = 0
     this.uiTick()
   },
 
   dropWarn() {
-    if (this.warnTxt) {
-      try { deleteWidget(this.warnTxt) } catch (e) {}
-      this.warnTxt = null
+    for (const k of ['warnTxt', 'warnBand']) {
+      if (this[k]) { try { deleteWidget(this[k]) } catch (e) {} this[k] = null }
     }
+    this.warnLvl = 0
   },
 
+  /** Grund der ganzen Anzeige: nur in der Flugansicht farbig (dort ist bei Warnung alles weiß), sonst schwarz mit Warnband oben */
   setBg(level) {
-    const c = level === 2 ? COL.alarmBg : level === 1 ? COL.warnBg : COL.black
+    const c = this.view !== 0 ? C.bg : level === 2 ? C.alarmBg : level === 1 ? C.warnBg : C.bg
+    if (c === this.bgCol) return
+    this.bgCol = c
     this.bg.setProperty(prop.MORE, { color: c })
   },
 
@@ -317,17 +352,25 @@ Page(
     const lvl = this.alertState.level
 
     this.setBg(lvl)
-    // Warntext: auf Seite 1 in der Statuszeile, sonst als Banner oben (nur bei Bedarf angelegt)
-    if (lvl > 0 && this.view !== 0) {
-      if (!this.warnTxt) {
+    // Warntext: in der Flugansicht in der Statuszeile, sonst als farbiges Band oben (nur bei Bedarf angelegt); der Seitenkopf weicht so lange
+    const banner = lvl > 0 && this.view !== 0
+    if (banner) {
+      if (this.warnLvl !== lvl) { // neu oder andere Stufe: Band in passender Farbe frisch anlegen
+        this.dropWarn()
+        this.warnLvl = lvl
+        this.warnBand = topBand(78, lvl === 2 ? C.alarmBg : C.warnBg)
         this.warnTxt = cw(widget.TEXT, {
-          x: 33, y: 26, w: 400, h: 44, text: '', text_size: 34, color: COL.white,
+          x: 73, y: 32, w: 320, h: 44, text: '', text_size: 30, color: C.text,
           align_h: align.CENTER_H, align_v: align.CENTER_V,
         })
       }
       this.warnTxt.setProperty(prop.MORE, { text: this.alertState.text })
-    } else if (this.warnTxt) {
+    } else if (this.warnTxt || this.warnBand) {
       this.dropWarn()
+    }
+    if (this.hdrShown === banner) { // Kopf ein- oder ausblenden
+      this.hdrShown = !banner
+      for (const w of this.hdr || []) { try { w.setProperty(prop.VISIBLE, !banner) } catch (e) {} }
     }
 
     if (this.view === 0) this.drawCockpit(now, lvl)
@@ -346,12 +389,13 @@ Page(
   },
 
   drawCockpit(now, lvl) {
+    const sc = lvl > 0 ? C.text : C.sub // Nebentexte: bei Warnung weiß
     // Höhe
     if (this.baroOk) {
       this.altTxt.setProperty(prop.MORE, { text: '' + Math.round(this.vf.h) })
       const delta = Math.round(this.vf.h - this.launchAlt)
       this.altUnit.setProperty(prop.MORE, {
-        text: this.rec ? 'm MSL   Start ' + sign(delta) + ' m' : 'm MSL',
+        text: this.rec ? 'm MSL · Start ' + sign(delta) + ' m' : 'm MSL', color: sc,
       })
     } else {
       this.altTxt.setProperty(prop.MORE, { text: '--' })
@@ -361,44 +405,49 @@ Page(
     // Vario (zusätzlich geglättet für die Anzeige)
     this.vShown += 0.5 * (this.vf.v - this.vShown)
     const v = Math.round(this.vShown * 10) / 10
-    const vc = v >= 0.5 ? COL.green : v <= -2 ? COL.red : COL.white
+    // Bei Warnung (gelber oder roter Grund) alles in Weiß: Grün und Rot wären dort schlecht lesbar
+    const vc = lvl > 0 ? C.text : v >= 0.5 ? C.up : v <= -2 ? C.down : C.text
     this.varTxt.setProperty(prop.MORE, { text: (v > 0 ? '+' : '') + v.toFixed(1), color: vc })
     const gpsOk = now - this.gpsLastOk < 6000
-    // Wind: gemessen aus der Flugspur (beim Kreisen), sonst laut Wettermodell vom Handy (mit * gekennzeichnet)
+    // Wind: gemessen aus der Flugspur (beim Kreisen), sonst laut Wettermodell vom Handy
     const we = this.windEst.get(now)
     const wm = !we && this.wx && now - this.wxAt < 3600000 ? this.wx : null
-    this.varUnit.setProperty(prop.MORE, { text: gpsOk ? 'm/s   ' + Math.round(this.gs) + ' km/h' : 'm/s' })
+    this.varUnit.setProperty(prop.MORE, { text: gpsOk ? 'm/s · ' + Math.round(this.gs) + ' km/h' : 'm/s', color: sc })
     this.windTxt.setProperty(prop.MORE, {
       text: we ? 'Wind ' + cardinal(we.dir) + ' ' + Math.round(we.kmh) + ' km/h' : wm ? 'Wind ' + cardinal(wm.wd) + ' ' + wm.ws + ' km/h' : 'Wind --',
-      color: we ? COL.white : COL.grey,
+      color: we ? C.text : sc,
     })
-    this.windSub.setProperty(prop.MORE, { text: we ? 'aus der Flugspur gemessen' : wm ? 'laut Wettermodell' : 'wird beim Kreisen gemessen' })
-    const bh = Math.max(4, Math.min(44, Math.round(Math.abs(v) * 11)))
-    const bar = { y: px(v >= 0 ? 264 - bh : 264), h: px(bh), color: v >= 0.5 ? COL.green : v <= -2 ? COL.red : v < 0 ? 0x888888 : 0x666666 }
-    try {
-      this.varBarL.setProperty(prop.MORE, Object.assign({ x: px(52), w: px(16) }, bar))
-      this.varBarR.setProperty(prop.MORE, Object.assign({ x: px(398), w: px(16) }, bar))
-    } catch (e) {}
+    this.windSub.setProperty(prop.MORE, { text: we ? 'aus der Flugspur' : wm ? 'laut Wettermodell' : 'wird beim Kreisen gemessen', color: sc })
+    // Vario-Anzeige am Rand: je 0,5 m/s ein Punkt, nach oben grün (Steigen), nach unten blau (Sinken). Nur bei Änderung umschalten.
+    const n = Math.max(-RING_N, Math.min(RING_N, v >= 0 ? Math.floor(v / RING_STEP + 0.1) : -Math.floor(-v / RING_STEP + 0.1)))
+    if (n !== this.ringN && this.ring) {
+      for (let k = 0; k < RING_N; k++) {
+        const up = n > k, dn = -n > k
+        if (up !== this.ringN > k) for (const w of this.ring.up[k]) { try { w.setProperty(prop.VISIBLE, up) } catch (e) {} }
+        if (dn !== -this.ringN > k) for (const w of this.ring.dn[k]) { try { w.setProperty(prop.VISIBLE, dn) } catch (e) {} }
+      }
+      this.ringN = n
+    }
 
     // Statuszeile / Warnung
     if (lvl > 0) {
-      this.status.setProperty(prop.MORE, { text: this.alertState.text, color: COL.white, text_size: px(36) })
+      this.status.setProperty(prop.MORE, { text: this.alertState.text, color: C.text, text_size: px(30) })
     } else {
-      let s = gpsOk ? 'GPS OK' : 'GPS --'
-      if (this.rec) s += '  REC ' + this.total + (this.cfg.airWarn && now - this.airOkAt < 90000 ? '  LR ✓' : '')
+      let s = this.rec ? 'REC ' + mmss(now - this.recStart) : gpsOk ? 'GPS OK' : ''
+      if (!gpsOk) s = this.rec ? 'GPS -- · ' + s : 'GPS --'
+      else if (this.rec && this.cfg.airWarn && now - this.airOkAt < 90000) s += ' · LR ✓'
       if (now < this.calMsgUntil) s = this.calMsg
       if (this.saveErr) s = this.saveErr
       else if (this.fb.error) s = this.fb.error.substring(0, 24)
-      this.status.setProperty(prop.MORE, { text: s, color: COL.grey, text_size: px(28) })
+      this.status.setProperty(prop.MORE, { text: s, color: !gpsOk ? C.warn : C.sub, text_size: px(26) })
     }
-
   },
 
   // ---------- Start/Stop-Ansicht ----------
   drawStart(now) {
     if (!this.stStatus) return
     const gpsOk = now - this.gpsLastOk < 6000
-    let s = (gpsOk ? 'GPS OK' : 'GPS --') + (this.baroOk ? '' : '  Baro?')
+    let s = (gpsOk ? 'GPS OK' : 'GPS --') + (this.baroOk ? '' : ' · Baro?')
     if (now < this.calMsgUntil) s = this.calMsg
     if (this.saveErr) s = this.saveErr
     this.stStatus.setProperty(prop.MORE, { text: s.substring(0, 30) })
@@ -408,19 +457,21 @@ Page(
       const ready = st.ready
       if (ready !== this.stReadyShown && this.stBtn && this.stBtnG) {
         this.stReadyShown = ready
-        try { this.stBtn.setProperty(prop.VISIBLE, !ready) } catch (e) {}
-        try { this.stBtnG.setProperty(prop.VISIBLE, ready) } catch (e) {}
+        for (const [w, on] of [[this.stRing, !ready], [this.stBtn, !ready], [this.stRingG, ready], [this.stBtnG, ready]]) {
+          try { w.setProperty(prop.VISIBLE, on) } catch (e) {}
+        }
       }
       const msg = now < this.blockMsgUntil && !ready ? this.blockMsg : st.why
-      if (this.stInfo) this.stInfo.setProperty(prop.MORE, { text: msg, color: ready ? COL.green : now < this.blockMsgUntil ? COL.yellow : COL.grey })
+      if (this.stInfo) this.stInfo.setProperty(prop.MORE, { text: msg, color: ready ? C.up : now < this.blockMsgUntil ? C.warn : C.sub })
       return
     }
     if (this.stTime) this.stTime.setProperty(prop.MORE, { text: mmss(now - this.recStart) })
     const armed = now < this.stopArmedUntil
-    if (armed !== this.stArmedShown) {
+    if (armed !== this.stArmedShown && this.stBtn && this.stBtnA) {
       this.stArmedShown = armed
-      this.stBtn.setProperty(prop.MORE, { text: armed ? 'Wirklich beenden' : 'Beenden', text_size: px(armed ? 26 : 32), normal_color: armed ? 0xc03030 : 0x3a1010, press_color: armed ? 0xff4040 : 0x8a1c1c })
-      this.stInfo.setProperty(prop.MORE, { text: armed ? 'Jetzt noch einmal tippen' : 'Aufzeichnung läuft', color: armed ? COL.yellow : COL.grey })
+      try { this.stBtn.setProperty(prop.VISIBLE, !armed) } catch (e) {}
+      try { this.stBtnA.setProperty(prop.VISIBLE, armed) } catch (e) {}
+      this.stInfo.setProperty(prop.MORE, { text: armed ? 'Jetzt noch einmal tippen' : 'Aufzeichnung läuft', color: armed ? C.warn : C.sub })
     }
   },
 
@@ -574,7 +625,7 @@ Page(
       const c = this.mapCv
       c.clear({ x: 0, y: 0, w: px(466), h: px(466) })
       if (tr.length < 2) return
-      const xy = fitToCircle(tr, px(233), px(222), px(165))
+      const xy = fitToCircle(tr, px(233), px(236), px(150))
       for (let i = 1; i < xy.length; i++) {
         const v = tr[i].v
         c.drawLine({
@@ -587,7 +638,7 @@ Page(
       const a = xy[0]
       c.drawCircle({ center_x: Math.round(a.x), center_y: Math.round(a.y), radius: 7, color: COL.grey })
       const z = xy[xy.length - 1]
-      c.drawCircle({ center_x: Math.round(z.x), center_y: Math.round(z.y), radius: 9, color: COL.yellow })
+      c.drawCircle({ center_x: Math.round(z.x), center_y: Math.round(z.y), radius: 9, color: C.amber })
     } catch (e) {
       this.canvasOk = false
       this.mapTxt.setProperty(prop.MORE, { text: 'Karte nicht verfügbar' })
@@ -598,17 +649,17 @@ Page(
     const st = this.stats
     this.durTxt.setProperty(prop.MORE, { text: fmtDuration(st.durationSec()) })
     const has = st.maxAlt > -1e8
-    this.maxTxt.setProperty(prop.MORE, { text: has ? 'Max ' + Math.round(st.maxAlt) + ' m' : 'Max --' })
-    this.gainTxt.setProperty(prop.MORE, { text: has ? 'Gewinn +' + Math.round(st.gain) + ' m' : 'Gewinn --' })
-    this.clTxt.setProperty(prop.MORE, { text: has ? 'Steigen +' + st.bestClimb.toFixed(1) + ' m/s' : 'Steigen --' })
-    this.skTxt.setProperty(prop.MORE, { text: has ? 'Sinken ' + st.bestSink.toFixed(1) + ' m/s' : 'Sinken --' })
+    this.maxTxt.setProperty(prop.MORE, { text: has ? Math.round(st.maxAlt) + ' m' : '--' })
+    this.gainTxt.setProperty(prop.MORE, { text: has ? '+' + Math.round(st.gain) + ' m' : '--' })
+    this.clTxt.setProperty(prop.MORE, { text: has ? '+' + st.bestClimb.toFixed(1) + ' m/s' : '--' })
+    this.skTxt.setProperty(prop.MORE, { text: has ? st.bestSink.toFixed(1) + ' m/s' : '--' })
     if (now - this.lastMapAt < 2000 || !this.canvasOk) return
     this.lastMapAt = now
     try {
       const c = this.baroCv
-      const W = px(330), H = px(96)
+      const W = px(300), H = px(92)
       c.clear({ x: 0, y: 0, w: W, h: H })
-      c.drawLine({ x1: 0, y1: H - 2, x2: W, y2: H - 2, color: 0x444444, line_width: 2 })
+      c.drawLine({ x1: 0, y1: H - 2, x2: W, y2: H - 2, color: C.dim, line_width: 2 })
       const pr = st.profile
       if (pr.length < 2) return
       let lo = Infinity, hi = -Infinity
@@ -618,7 +669,7 @@ Page(
       const X = (t) => Math.round(6 + (t / tMax) * (W - 12))
       const Y = (h) => Math.round(H - 8 - ((h - lo) / span) * (H - 16))
       for (let i = 1; i < pr.length; i++) {
-        c.drawLine({ x1: X(pr[i - 1].t), y1: Y(pr[i - 1].h), x2: X(pr[i].t), y2: Y(pr[i].h), color: COL.white, line_width: 2 })
+        c.drawLine({ x1: X(pr[i - 1].t), y1: Y(pr[i - 1].h), x2: X(pr[i].t), y2: Y(pr[i].h), color: C.sky, line_width: 3 })
       }
     } catch (e) {
       this.canvasOk = false
@@ -857,6 +908,7 @@ Page(
       this.saveErr = ''
       this.fb.error = ''
       this.stopArmedUntil = 0
+      this.keepAwake() // Anzeige nach Einstellung für den Flug
       this.go(1) // direkt in die Flugansicht
       return
     }
@@ -867,6 +919,7 @@ Page(
       addOutbox({ base: this.base, parts: this.part })
       setTimeout(() => this.sendOutbox(), 1500)
       this.stopArmedUntil = 0
+      this.keepAwake()
       this.rebuildStart()
       return
     }
@@ -963,10 +1016,15 @@ Page(
   },
 
   // ---------- Display ----------
+  /**
+   * Vor dem Start bleibt die Anzeige an (Bereitschaft im Blick). Im Flug nach Einstellung „Bildschirm im Flug an“:
+   * an = dauerhaft hell, auch bei gesenktem Arm; aus = die Uhr schaltet wie gewohnt ab und zeigt die App beim Aufwecken wieder.
+   */
   keepAwake() {
     this.lastAwake = Date.now()
-    try { pauseDropWristScreenOff({ duration: 0 }) } catch (e) {}
-    try { setPageBrightTime({ brightTime: 3600000 }) } catch (e) {}
+    const on = !this.rec || this.cfg.screenOn !== 0
+    try { if (on) pauseDropWristScreenOff({ duration: 0 }); else resetDropWristScreenOff() } catch (e) {}
+    try { setPageBrightTime({ brightTime: on ? 3600000 : 15000 }) } catch (e) {}
     try { setWakeUpRelaunch({ relaunch: true }) } catch (e) {}
   },
 

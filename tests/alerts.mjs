@@ -4,7 +4,7 @@ import { AlertManager, airState, withAir, airWait, shortAir } from '../lib/alert
 import { airFromFlugbuch } from '../lib/direct.js'
 
 const ok0 = { level: 0, text: '' }, T = 1_000_000_000_000 // gerade Vielfache von 2500 ms: Meldung, ungerade: Name
-assert.equal(shortAir('Beschränkungsgebiet ED-R 137'), 'Beschr. ED-R 137'); assert.equal(shortAir('CTR Innsbruck'), 'CTR Innsbruck'); assert.equal(shortAir(''), 'Luftraum'); assert.ok(shortAir('TMA ' + 'x'.repeat(40)).length <= 20)
+assert.equal(shortAir('Beschränkungsgebiet ED-R 137'), 'Beschr. ED-R 137'); assert.equal(shortAir('CTR Innsbruck'), 'CTR Innsbruck'); assert.equal(shortAir(''), 'Luftraum'); assert.ok(shortAir('TMA ' + 'x'.repeat(40)).length <= 18)
 assert.equal(airState(null, { lvl: 0 }, T), null)
 let a = airState(null, { lvl: 1, name: 'CTR Innsbruck' }, T); assert.deepEqual(a, { lvl: 1, name: 'CTR Innsbruck', at: T, since: T })
 let b = airState(a, { lvl: 1, name: 'CTR Innsbruck' }, T + 8000); assert.equal(b.since, T); assert.equal(b.at, T + 8000) // gleicher Luftraum: Beginn bleibt

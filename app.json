@@ -5,14 +5,15 @@
     "appName": "Gleitschirm Vario",
     "appType": "app",
     "version": {
-      "code": 22,
-      "name": "1.13.0"
+      "code": 23,
+      "name": "1.14.0"
     },
     "icon": "icon.png",
     "vender": "private",
     "description": "Variometer, Höhenwarnung und Flugaufzeichnung für Gleitschirmflieger"
   },
   "permissions": [
+    "data:os.device.info",
     "device:os.geolocation",
     "device:os.barometer"
   ],
@@ -24,7 +25,7 @@
     }
   },
   "targets": {
-    "gtr-4": {
+    "default": {
       "module": {
         "page": {
           "pages": [
@@ -42,83 +43,14 @@
       },
       "platforms": [
         {
-          "name": "gtr-4",
-          "deviceSource": 7930112
+          "st": "r",
+          "dw": 466
         },
         {
-          "name": "gtr-4w",
-          "deviceSource": 7930113
-        },
-        {
-          "name": "gtr-4-lim",
-          "deviceSource": 7864577
+          "st": "s",
+          "dw": 466
         }
-      ],
-      "designWidth": 466
-    },
-    "balance": {
-      "module": {
-        "page": {
-          "pages": [
-            "page/index",
-            "page/settings",
-            "page/calib"
-          ]
-        },
-        "app-side": {
-          "path": "app-side/index"
-        },
-        "setting": {
-          "path": "setting/index"
-        }
-      },
-      "platforms": [
-        {
-          "name": "balance",
-          "deviceSource": 8519936
-        },
-        {
-          "name": "balance-b",
-          "deviceSource": 8519937
-        },
-        {
-          "name": "balance-c",
-          "deviceSource": 8519939
-        }
-      ],
-      "designWidth": 466
-    },
-    "balance-2": {
-      "module": {
-        "page": {
-          "pages": [
-            "page/index",
-            "page/settings",
-            "page/calib"
-          ]
-        },
-        "app-side": {
-          "path": "app-side/index"
-        },
-        "setting": {
-          "path": "setting/index"
-        }
-      },
-      "platforms": [
-        {
-          "name": "balance-2",
-          "deviceSource": 9568512
-        },
-        {
-          "name": "balance-2-b",
-          "deviceSource": 9568513
-        },
-        {
-          "name": "balance-2-c",
-          "deviceSource": 9568515
-        }
-      ],
-      "designWidth": 466
+      ]
     }
   },
   "i18n": {
