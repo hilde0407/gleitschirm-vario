@@ -1,0 +1,133 @@
+{
+  "configVersion": "v3",
+  "app": {
+    "appId": 1042021,
+    "appName": "Gleitschirm Vario",
+    "appType": "app",
+    "version": {
+      "code": 22,
+      "name": "1.13.0"
+    },
+    "icon": "icon.png",
+    "vender": "private",
+    "description": "Variometer, Höhenwarnung und Flugaufzeichnung für Gleitschirmflieger"
+  },
+  "permissions": [
+    "device:os.geolocation",
+    "device:os.barometer"
+  ],
+  "runtime": {
+    "apiVersion": {
+      "compatible": "3.0",
+      "target": "3.0",
+      "minVersion": "3.0"
+    }
+  },
+  "targets": {
+    "gtr-4": {
+      "module": {
+        "page": {
+          "pages": [
+            "page/index",
+            "page/settings",
+            "page/calib"
+          ]
+        },
+        "app-side": {
+          "path": "app-side/index"
+        },
+        "setting": {
+          "path": "setting/index"
+        }
+      },
+      "platforms": [
+        {
+          "name": "gtr-4",
+          "deviceSource": 7930112
+        },
+        {
+          "name": "gtr-4w",
+          "deviceSource": 7930113
+        },
+        {
+          "name": "gtr-4-lim",
+          "deviceSource": 7864577
+        }
+      ],
+      "designWidth": 466
+    },
+    "balance": {
+      "module": {
+        "page": {
+          "pages": [
+            "page/index",
+            "page/settings",
+            "page/calib"
+          ]
+        },
+        "app-side": {
+          "path": "app-side/index"
+        },
+        "setting": {
+          "path": "setting/index"
+        }
+      },
+      "platforms": [
+        {
+          "name": "balance",
+          "deviceSource": 8519936
+        },
+        {
+          "name": "balance-b",
+          "deviceSource": 8519937
+        },
+        {
+          "name": "balance-c",
+          "deviceSource": 8519939
+        }
+      ],
+      "designWidth": 466
+    },
+    "balance-2": {
+      "module": {
+        "page": {
+          "pages": [
+            "page/index",
+            "page/settings",
+            "page/calib"
+          ]
+        },
+        "app-side": {
+          "path": "app-side/index"
+        },
+        "setting": {
+          "path": "setting/index"
+        }
+      },
+      "platforms": [
+        {
+          "name": "balance-2",
+          "deviceSource": 9568512
+        },
+        {
+          "name": "balance-2-b",
+          "deviceSource": 9568513
+        },
+        {
+          "name": "balance-2-c",
+          "deviceSource": 9568515
+        }
+      ],
+      "designWidth": 466
+    }
+  },
+  "i18n": {
+    "en-US": {
+      "appName": "Paraglider Vario"
+    },
+    "de-DE": {
+      "appName": "Gleitschirm Vario"
+    }
+  },
+  "defaultLanguage": "en-US"
+}

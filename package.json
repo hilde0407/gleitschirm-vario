@@ -1,0 +1,10 @@
+{
+  "name": "gleitschirm-vario",
+  "version": "1.13.0",
+  "private": true,
+  "description": "Zepp-OS-App: Variometer, Höhenwarnung und Flugaufzeichnung mit Upload zu Meine Touren",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@zeppos/zml": "0.0.43"
+  }
+}
