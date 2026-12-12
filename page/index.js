@@ -22,13 +22,10 @@ import { createFlightState, LANDED } from '../lib/flightstate.js'
 import { bearingDeg, cardinal, fmtLat, fmtLon, fmtDist, fitToCircle } from '../lib/geo.js'
 import { FlightStats, fmtDuration } from '../lib/stats.js'
 import { split, checksum } from '../lib/transfer.js'
-import { LocalStorage } from '@zos/storage'
-import { loadIndex, readMap, pickMap, syncMaps, lastError } from '../lib/mapstore.js'
-import { visible, pointToPx, scaleBar, STYLE, ZOOMS } from '../lib/mapdata.js'
 import { WindEst } from '../lib/wind.js'
 
 // Ansichten: interne Nummern (0 Flug, 1 Position, 2 Zurück zum Start, 3 Statistik, 5 Startplätze, 6 Start/Stop) und ihre Reihenfolge beim Wischen.
-// Die Kartenansicht (4) ist nicht mehr in der Folge: Sie war auf der Uhr zu langsam.
+// (Nummer 4 war die Kartenansicht; sie ist entfernt, weil sie auf der Uhr zu langsam war.)
 const START = 6
 const ORDER = [START, 0, 1, 2, 3, 5]
 import { loadOutbox, addOutbox, removeOutbox, partPaths, collectPoints } from '../lib/outbox.js'
@@ -47,8 +44,13 @@ function mmss(ms) {
 }
 function sign(n) { return (n > 0 ? '+' : '') + n }
 
-function ask_(page, name, i, n) {
-  page.mapMsg = 'Lade ' + name + ' ' + Math.round((i / n) * 100) + ' %'
+// Aufräumen: Kartendateien der entfernten Kartenansicht von der Uhr löschen (ohne solche Dateien passiert nichts)
+function dropOldMaps() {
+  try {
+    const idx = JSON.parse(readFileSync({ path: 'maps_index.json', options: { encoding: 'utf8' } }) || '[]')
+    for (const m of Array.isArray(idx) ? idx : []) { try { rmSync({ path: 'map_' + String(m.id).replace(/[^A-Za-z0-9_]/g, '_') + '.json' }) } catch (e) {} }
+    rmSync({ path: 'maps_index.json' })
+  } catch (e) {}
 }
 
 Page(
@@ -117,12 +119,8 @@ Page(
     this.view = START // interne Nummer der Ansicht
     this.ord = 0 // Platz in der Seitenfolge
     setTimeout(() => this.sendOutbox(), 8000)
+    setTimeout(dropOldMaps, 20000)
     this.vw = [[], [], [], [], [], [], []]
-    this.mapZoomI = 1
-    this.mapDraw = 0
-    this.mapObj = null
-    this.mapLoaded = false
-    this.mapMsg = ''
     this.stats = new FlightStats()
     this.pos = null // letzte Position {lat, lon}
     this.home = null // Bezugspunkt für Entfernung/Richtung (Start)
@@ -304,16 +302,6 @@ Page(
         click_func: () => this.loadSites(),
       })
       if (!this.sites || Date.now() - this.sitesAt > 900000) this.loadSites()
-    } else if (v === 4) {
-      // --- vorgeladene Karte ---
-      this.mapCv2 = this.mk(4, widget.CANVAS, { x: 0, y: 0, w: 466, h: 466 })
-      this.mapInfo = T({ x: 93, y: 74, w: 280, h: 30, text: 'Karte', text_size: 24, color: C.sub })
-      this.mapScale = T({ x: 153, y: 404, w: 160, h: 30, text: '', text_size: 24, color: C.sub })
-      this.mk(4, widget.BUTTON, { x: 22, y: 205, w: 56, h: 56, radius: 28, text: '+', text_size: 34, normal_color: C.btn, press_color: C.btnP, color: C.text, click_func: () => this.mapZoom(-1) })
-      this.mk(4, widget.BUTTON, { x: 388, y: 205, w: 56, h: 56, radius: 28, text: '-', text_size: 34, normal_color: C.btn, press_color: C.btnP, color: C.text, click_func: () => this.mapZoom(1) })
-      this.mapLoadBtn = this.mk(4, widget.BUTTON, { x: 123, y: 300, w: 220, h: 50, radius: 25, text: 'Karte laden', text_size: 26, normal_color: C.blue, press_color: C.blueP, color: C.text, click_func: () => this.syncMapsNow() })
-      this.mapLoadBtn.setProperty(prop.MORE, { x: px(-1000) })
-      this.mapDraw = 0
     } else {
       // --- Statistik ---
       H('STATISTIK')
@@ -394,7 +382,6 @@ Page(
     else if (this.view === START) this.drawStart(now)
     else if (this.view === 1) this.drawPosition()
     else if (this.view === 2) this.drawMap(now)
-    else if (this.view === 4) this.drawMapView(now)
     else if (this.view === 5) this.drawSites()
     else this.drawStats(now)
 
@@ -698,119 +685,6 @@ Page(
       }
     } catch (e) {
       this.canvasOk = false
-    }
-  },
-
-  // ---------- vorgeladene Karte ----------
-  mapIo() {
-    if (!this.mapStore) {
-      try { this.mapStore = new LocalStorage() } catch (e) { this.mapStore = { getItem: () => null, setItem: () => {} } }
-    }
-    const st = this.mapStore
-    return {
-      getItem: (k) => st.getItem(k),
-      setItem: (k, v) => st.setItem(k, v),
-      read: (f) => readFileSync({ path: f, options: { encoding: 'utf8' } }),
-      write: (f, t) => writeFileSync({ path: f, data: t, options: { encoding: 'utf8' } }),
-      remove: (f) => rmSync({ path: f }),
-    }
-  },
-
-  mapZoom(d) {
-    this.mapZoomI = Math.max(0, Math.min(ZOOMS.length - 1, this.mapZoomI + d))
-    this.mapDraw = 0
-    this.drawMapView(Date.now())
-  },
-
-  loadMapObj() {
-    const io = this.mapIo()
-    const index = loadIndex(io)
-    this.mapObj = pickMap(index, (id) => readMap(io, id), this.pos)
-    this.mapLoaded = true
-    if (!this.mapObj) this.mapMsg = !index.length ? 'Karte fehlt (Index leer)' : 'Karte: ' + (lastError.why || 'nicht lesbar')
-  },
-
-  async syncMapsNow() {
-    if (this.mapSyncing || this.rec) return
-    this.mapSyncing = true
-    this.mapMsg = 'Lade Karte …'
-    try {
-      const r = await syncMaps(this.mapIo(), (me, pa, to) => this.ask(me, pa, to), (nm, i, n) => ask_(this, nm, i, n))
-      this.mapMsg = r.ok ? (r.got ? 'Karte geladen ✓' : '') : { NO_PHONE: 'Kein Handy', NO_MAP: 'Keine Karte am Handy', CHECKSUM: 'Übertragungsfehler', STORAGE: 'Speicher voll', INDEX: 'Index nicht speicherbar' }[r.code] || 'Fehler ' + r.code
-      if (r.ok) this.loadMapObj()
-    } catch (e) {
-      this.mapMsg = 'Karte: Fehler'
-    }
-    this.mapSyncing = false
-    this.mapDraw = 0
-  },
-
-  // Beim Start leise abgleichen (nicht während der Aufzeichnung)
-  async syncMapsQuiet() {
-    if (this.rec || this.mapSyncing) return
-    await this.syncMapsNow()
-    if (this.mapMsg === 'Kein Handy') this.mapMsg = ''
-  },
-
-  drawMapView(now) {
-    if (now - this.mapDraw < 1500) return
-    this.mapDraw = now
-    if (!this.canvasOk) return
-    if (!this.mapLoaded) this.loadMapObj()
-    const m = this.mapObj
-    try {
-      const c = this.mapCv2
-      c.clear({ x: 0, y: 0, w: px(466), h: px(466) })
-      if (!m) {
-        this.mapInfo.setProperty(prop.MORE, { text: this.mapMsg || 'Keine Karte geladen' })
-        this.mapScale.setProperty(prop.MORE, { text: '' })
-        this.mapLoadBtn.setProperty(prop.MORE, { x: px(123) })
-        return
-      }
-      this.mapLoadBtn.setProperty(prop.MORE, { x: px(-1000) })
-      const mpp = ZOOMS[this.mapZoomI]
-      const W = 466, H = 466
-      const p = this.pos
-      let cx = 0, cy = 0
-      if (p) {
-        const q = pointToPx(m, { cx: 0, cy: 0, mpp: 1, w: 0, h: 0 }, p.lat, p.lon)
-        cx = q[0]
-        cy = -q[1]
-      }
-      const view = { cx, cy, mpp, w: W, h: H }
-      const vis = visible(m, view, 500)
-      const S = (v) => Math.round(px(v))
-      for (const k of ['f', 'w', 't', 'r', 'a']) {
-        const st = STYLE[k]
-        for (const l of vis[k]) c.drawLine({ x1: S(l[0]), y1: S(l[1]), x2: S(l[2]), y2: S(l[3]), color: st.color, line_width: st.width })
-      }
-      for (const q of vis.p) c.drawCircle({ center_x: S(q[0]), center_y: S(q[1]), radius: S(4), color: 0xff9f43 })
-      // Spur
-      const tr = this.stats.track
-      if (tr.length > 1) {
-        let prev = null
-        for (let i = Math.max(0, tr.length - 250); i < tr.length; i++) {
-          const q = pointToPx(m, view, tr[i].lat, tr[i].lon)
-          if (prev) c.drawLine({ x1: S(prev[0]), y1: S(prev[1]), x2: S(q[0]), y2: S(q[1]), color: COL.green, line_width: 3 })
-          prev = q
-        }
-      }
-      // Position und Kurs
-      if (p) {
-        const q = pointToPx(m, view, p.lat, p.lon)
-        if (this.heading !== null) {
-          const a = (this.heading * Math.PI) / 180
-          c.drawLine({ x1: S(q[0]), y1: S(q[1]), x2: S(q[0] + Math.sin(a) * 26), y2: S(q[1] - Math.cos(a) * 26), color: COL.yellow, line_width: 4 })
-        }
-        c.drawCircle({ center_x: S(q[0]), center_y: S(q[1]), radius: S(8), color: COL.yellow })
-      }
-      const sb = scaleBar(mpp)
-      c.drawLine({ x1: S(233 - sb.px / 2), y1: S(396), x2: S(233 + sb.px / 2), y2: S(396), color: COL.white, line_width: 3 })
-      this.mapScale.setProperty(prop.MORE, { text: sb.m >= 1000 ? sb.m / 1000 + ' km' : sb.m + ' m' })
-      this.mapInfo.setProperty(prop.MORE, { text: this.mapMsg || (p ? m.name : m.name + ' (kein GPS)') })
-    } catch (e) {
-      this.canvasOk = false
-      this.mapInfo.setProperty(prop.MORE, { text: 'Zeichnen: ' + String((e && e.message) || e).slice(0, 40) })
     }
   },
 

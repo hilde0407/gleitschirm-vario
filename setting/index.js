@@ -19,15 +19,6 @@ const ERR = {
   BAD_SESSION: 'Sitzungsschlüssel ungültig',
 }
 
-const MAPERR = {
-  EMPTY: 'Bitte einen Ort eintragen',
-  NOT_FOUND: 'Ort nicht gefunden',
-  GEOCODE: 'Ortssuche antwortet nicht',
-  OVERPASS: 'Kartenserver überlastet oder Gebiet zu groß – bitte 5 km versuchen',
-  NET: 'Kein Netz',
-  OTHER: 'Fehler',
-}
-
 function parse(s) {
   try {
     return s ? JSON.parse(s) : null
@@ -119,39 +110,6 @@ AppSettingsPage({
       Text({ paragraph: true, style: { fontSize: '14px', color: fcolor, margin: '8px 0' } }, ftext),
       Button({ label: 'Verbindung testen', style: { borderRadius: '24px', margin: '6px 0' }, onClick: () => st.setItem('fb_ping_req', JSON.stringify({ ts: now() })) })
     )
-    // ---- Karte vorladen ----
-    const ms = parse(g('map_state'))
-    const maps = parse(g('map_idx')) || []
-    const mapq = g('in_mapq')
-    const mapr = g('in_mapr') || '5'
-    let mtext = 'Noch keine Karte geladen.'
-    let mcolor = MUTED
-    if (ms && ms.status === 'pending') mtext = 'Karte wird geladen … (kann eine Minute dauern)'
-    else if (ms && ms.status === 'ok') {
-      mtext = 'Karte „' + ms.name + '“ geladen (' + ms.kb + ' KB). Sie wird beim nächsten Start der Uhren-App auf die Uhr übertragen.'
-      mcolor = GREEN
-    } else if (ms && ms.status === 'error') {
-      mtext = 'Karte laden fehlgeschlagen: ' + (MAPERR[ms.code] || 'Fehler') + (ms.detail ? ' (' + ms.detail + ')' : '')
-      mcolor = RED
-    }
-    const mapItems = [
-      Text({ bold: true, style: { fontSize: '18px', margin: '22px 0 6px' } }, 'Karte für die Uhr'),
-      Text({ paragraph: true, style: { fontSize: '13px', color: MUTED, marginBottom: '8px' } }, 'Lade das Fluggebiet vor dem Flug zu Hause (mit Internet). Die Uhr zeigt die Karte dann ohne Netz mit Straßen, Wegen, Wald, Wasser, Liften und Gipfeln, dazu deine Position und Spur. Es werden bis zu 4 Gebiete gespeichert.'),
-      TextInput({ label: 'Ort oder Koordinaten', placeholder: 'z. B. Buchenberg Pfronten oder 47.608, 10.81', value: mapq, maxLength: 80, onChange: (v) => st.setItem('in_mapq', String(v || '').trim()) }),
-      TextInput({ label: 'Radius in km (3, 5, 8 oder 12)', value: mapr, maxLength: 3, onChange: (v) => st.setItem('in_mapr', String(v || '').trim()) }),
-      Button({
-        label: 'Karte laden',
-        style: { background: GREEN, color: 'white', borderRadius: '24px', margin: '10px 0' },
-        onClick: () => st.setItem('map_req', JSON.stringify({ q: g('in_mapq') || mapq, r: Number(g('in_mapr') || mapr) || 5, ts: now() })),
-      }),
-      Text({ paragraph: true, style: { fontSize: '14px', color: mcolor, margin: '8px 0' } }, mtext),
-    ]
-    for (const m of maps)
-      mapItems.push(
-        Text({ paragraph: true, style: { fontSize: '13px', margin: '6px 0 0' } }, m.name + ' · Radius ' + m.r + ' km · ' + Math.round(m.len / 1000) + ' KB'),
-        Button({ label: 'Entfernen', style: { borderRadius: '24px', margin: '2px 0' }, onClick: () => st.setItem('map_del_req', JSON.stringify({ id: m.id, ts: now() })) })
-      )
-    mapItems.push(Text({ paragraph: true, style: { fontSize: '12px', color: MUTED, marginTop: '10px' } }, 'Kartendaten © OpenStreetMap-Mitwirkende (ODbL).'))
-    return View({ style: { padding: '12px 20px' } }, [Text({ bold: true, style: { fontSize: '18px', marginBottom: '8px' } }, 'Gleitschirm Vario – Meine Touren'), ...items, ...mapItems])
+    return View({ style: { padding: '12px 20px' } }, [Text({ bold: true, style: { fontSize: '18px', marginBottom: '8px' } }, 'Gleitschirm Vario – Meine Touren'), ...items])
   },
 })

@@ -5,7 +5,6 @@
 import { BaseSideService, settingsLib } from '@zeppos/zml/base-side'
 import { createApi } from '../lib/mtapi.js'
 import * as Tr from '../lib/transfer.js'
-import { createMap } from '../lib/mapbuild.js'
 import { nearSites, groundElev } from '../lib/sites.js'
 import { deliver, pingFlugbuch, sitesFromFlugbuch, airFromFlugbuch } from '../lib/direct.js'
 
@@ -63,57 +62,10 @@ async function handleSettings(key) {
           storage.set('fb_state', JSON.stringify({ status: 'error', code: (e && e.code) || 'OTHER' }))
         }
       }
-    } else if (key === 'map_req') {
-      await handleMapReq()
-    } else if (key === 'map_del_req') {
-      handleMapDel()
     }
   } catch (e) {
     // Zustand (mt_state) ist gesetzt; nichts loggen, was Schlüssel enthalten könnte.
   }
-}
-
-// ---- Vorgeladene Karten: Gebiet suchen, Daten holen, in Teilen an die Uhr liefern ----
-const MAPS_KEY = 'map_idx'
-const MAX_MAPS = 4
-const MAP_RADII = [3, 5, 8, 12]
-
-function mapIndex() {
-  try {
-    const v = JSON.parse(storage.get(MAPS_KEY) || '[]')
-    return Array.isArray(v) ? v : []
-  } catch (e) {
-    return []
-  }
-}
-const setMapState = (o) => storage.set('map_state', JSON.stringify(Object.assign({ ts: Math.floor(Date.now() / 1000) }, o)))
-
-async function handleMapReq() {
-  const r = takeRequest('map_req')
-  if (!r) return
-  const q = String(r.q || '').trim()
-  if (!q) return setMapState({ status: 'error', code: 'EMPTY' })
-  const rKm = MAP_RADII.indexOf(Number(r.r)) >= 0 ? Number(r.r) : 5
-  setMapState({ status: 'pending' })
-  try {
-    const { map, text } = await createMap((o) => fetch(o), q, rKm)
-    let idx = mapIndex().filter((m) => m.id !== map.id)
-    idx.push({ id: map.id, name: map.name, lat: map.lat, lon: map.lon, r: map.r, len: text.length, sum: Tr.checksum(text) })
-    while (idx.length > MAX_MAPS) storage.remove('map_d_' + idx.shift().id)
-    storage.set('map_d_' + map.id, text)
-    storage.set(MAPS_KEY, JSON.stringify(idx))
-    setMapState({ status: 'ok', name: map.name, kb: Math.round(text.length / 1000) })
-  } catch (e) {
-    setMapState({ status: 'error', code: (e && e.code) || 'OTHER', detail: String((e && e.detail) || (e && e.message) || '').slice(0, 120) })
-  }
-}
-
-function handleMapDel() {
-  const r = takeRequest('map_del_req')
-  if (!r) return
-  const idx = mapIndex()
-  storage.remove('map_d_' + r.id)
-  storage.set(MAPS_KEY, JSON.stringify(idx.filter((m) => m.id !== r.id)))
 }
 
 function fail(res, e) {
@@ -123,7 +75,13 @@ function fail(res, e) {
 AppSideService(
   BaseSideService({
     onInit() {
-      for (const k of ['login_req', 'login2fa_req', 'session_req', 'logout_req', 'map_req', 'map_del_req']) handleSettings(k)
+      // Die Kartenansicht der Uhr ist entfernt: früher geladene Kartenausschnitte aus dem Speicher der Zepp-App löschen
+      try {
+        const old = JSON.parse(storage.get('map_idx') || '[]')
+        for (const m of old) storage.remove('map_d_' + m.id)
+        for (const k of ['map_idx', 'map_state', 'map_req', 'map_del_req', 'in_mapq', 'in_mapr']) storage.remove(k)
+      } catch (e) { /* nichts da */ }
+      for (const k of ['login_req', 'login2fa_req', 'session_req', 'logout_req']) handleSettings(k)
     },
     onSettingsChange({ key, newValue }) {
       if (newValue) handleSettings(key)
@@ -135,14 +93,6 @@ AppSideService(
         if (m === 'status.get') {
           const st = api.status()
           res(null, { ok: true, loggedIn: st.loggedIn, user: st.user, base: st.base })
-        } else if (m === 'map.index') {
-          res(null, { ok: true, maps: mapIndex() })
-        } else if (m === 'map.get') {
-          const text = storage.get('map_d_' + p.id)
-          if (!text) return fail(res, { code: 'NO_MAP' })
-          const parts = Tr.split(text)
-          if (!(p.i >= 0 && p.i < parts.length)) return fail(res, { code: 'BAD_REQUEST' })
-          res(null, { ok: true, data: parts[p.i], parts: parts.length })
         } else if (m === 'elev.get') {
           groundElev((o) => fetch(o), +p.lat, +p.lon, fromFb()).then(
             (r) => res(null, Object.assign({ ok: true }, r)),

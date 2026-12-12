@@ -1,4 +1,8 @@
-# Gleitschirm Vario für Amazfit-Uhren mit Zepp OS, Version 1.15.0
+# Gleitschirm Vario für Amazfit-Uhren mit Zepp OS, Version 1.15.1
+
+Änderungen 1.15.1:
+- **Kartenabschnitt entfernt:** Die Kartenansicht war schon länger nicht mehr in der Seitenfolge (auf der Uhr zu langsam). Jetzt ist auch der Abschnitt „Karte für die Uhr“ aus den Einstellungen in der Zepp-App verschwunden, samt Kartenabruf im Handy-Dienst und dem Kartencode auf der Uhr (`lib/mapbuild.js`, `lib/mapdata.js`, `lib/mapstore.js`, `tests/map.mjs`). Früher geladene Kartenausschnitte werden beim nächsten Start in der Zepp-App und auf der Uhr gelöscht. Die Seite „Zum Start“ mit der geflogenen Spur bleibt.
+- Nicht auf einer Uhr getestet.
 
 Änderungen 1.15.0:
 - **Automatik für Start und Landung (Einstellung „Automatik Start/Landung“, Standard: aus):** Mit Automatik heißt der große Knopf „AUTO“. Ein Tipp stellt die Uhr **scharf** (Seite „AUTOMATIK · BEREIT“); sie erkennt dann das Abheben selbst, beginnt die Aufzeichnung (Ton und Vibration) und springt in die Flugansicht. Nach der Landung endet die Aufzeichnung von selbst, wird gespeichert und ans Handy geschickt.

@@ -5,8 +5,8 @@
     "appName": "Gleitschirm Vario",
     "appType": "app",
     "version": {
-      "code": 24,
-      "name": "1.15.0"
+      "code": 25,
+      "name": "1.15.1"
     },
     "icon": "icon.png",
     "vender": "private",
